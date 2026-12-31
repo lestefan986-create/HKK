@@ -54,8 +54,8 @@ button:active{transform:translateY(3px);box-shadow:none}
 .quick{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .quick button{font-size:12px;padding:6px 8px}
 .beat{position:relative;height:26px;background:#10152a;border-radius:8px}
-.beat i{position:absolute;left:38%;width:24%;top:0;bottom:0;background:#16a34a}
-.beat u{position:absolute;top:2px;width:10px;height:22px;background:#ffd449;animation:beat .9s linear infinite alternate}
+.beat i{position:absolute;left:41%;width:18%;top:0;bottom:0;background:#16a34a}
+.beat u{position:absolute;top:2px;width:10px;height:22px;background:#ffd449;animation:beat .65s linear infinite alternate}
 @keyframes beat{from{left:0}to{left:calc(100% - 10px)}}
 @media(max-width:600px){#acts{max-width:230px}}
 /* ===== Cảm ứng / mobile ===== */
@@ -94,6 +94,8 @@ canvas,#joy,#acts button,#emotes button{touch-action:none}
 .touch #emotes{flex-direction:row;bottom:auto;top:calc(6px + env(safe-area-inset-top));left:50%;transform:translateX(-50%)}
 .touch #toast{top:54px}
 }
+#ta .wire{min-width:46px;margin:3px;padding:0}
+#ta button:disabled{opacity:.35}
 </style>
 </head>
 <body>
@@ -167,7 +169,9 @@ const STATIONS = [
   {x:1380,y:740,type:'hold',name:'Nạp máy quét'},
   {x:950,y:110,type:'num',name:'Mở tủ bếp'},
   {x:1400,y:520,type:'slide',name:'Chỉnh tần số'},
-  {x:520,y:940,type:'beat',name:'Khởi động máy'}
+  {x:520,y:940,type:'beat',name:'Khởi động máy'},
+  {x:130,y:520,type:'wire',name:'Vá cáp hành lang'},
+  {x:1080,y:740,type:'slide',name:'Phân tích mẫu máu'}
 ];
 const VENTS = [{x:370,y:120},{x:510,y:740},{x:1090,y:940}];
 const BUTTON = {x:800,y:210};
@@ -209,7 +213,7 @@ const GameState = {
   alive(role) { return this.players.filter(p => p.alive && (!role || p.role === role)); },
   progress() {
     const all = this.players.filter(p => p.role === 'goose').flatMap(p => p.tasks);
-    return all.filter(t => t.done).length / (all.length || 1);
+    return all.reduce((n, t) => n + t.step, 0) / (all.reduce((n, t) => n + t.route.length, 0) || 1);
   },
   winner() {
     const ducks = this.alive('duck').length;
@@ -224,7 +228,14 @@ const GameState = {
         Object.assign(this, {players: a.players, bodies: [], meet: null, phase: 'play', emergencyCd: 20, round: a.round, dark: false, saboCd: 20, doorT: 0, doorCd: 15, ejected: []});
         break;
       case 'move': p.x = a.x; p.y = a.y; p.face = a.face; p.walk += a.step; break;
-      case 'task': { const t = p.tasks.find(t => t.i === a.station && !t.done); if (t) t.done = true; break; }
+      case 'task': {               // theo số thứ tự + bước nên action lặp không cộng hai lần
+        const t = p && p.tasks[a.n];
+        if (!t || t.done || t.step !== a.step) break;
+        if (++t.step >= t.route.length) { t.done = true; break; }
+        t.wait = t.route[t.step] === t.i ? 10 : 0;
+        t.i = t.route[t.step];
+        break;
+      }
       case 'kill': {
         const v = this.players[a.target];
         v.alive = false; p.cd = 15; p.trail = 6; p.kills = (p.kills || 0) + 1;
@@ -272,7 +283,21 @@ const uid = Math.random().toString(36).slice(2, 10);
 const S = GameState;
 
 /* ========== HÀNH ĐỘNG ========== */
-let brains = [], keys = {}, activeTask = null, holding = false, held = 0;
+let brains = [], keys = {}, activeTask = null, holding = false, held = 0, gate = 0;
+
+const canDo = t => !t.done && !(t.wait > 0);
+/* Mỗi task có lộ trình (route) gồm 1-3 trạm; t.i là trạm đang cần đến */
+function makeTasks(human) {
+  const order = shuffle([...STATIONS.keys()]);
+  return order.slice(0, human ? 6 : 5).map((first, k) => {
+    const far = shuffle(order.filter(x => roomName(STATIONS[x]) !== roomName(STATIONS[first])));
+    let route = [first];
+    if (k === 0) route = human ? [first, far[0], far[1]] : [first, far[0]];
+    else if (k === 1) route = [first, first];              // quay lại sau 10 giây
+    else if (k === 2 && human) route = [first, far[0]];
+    return {i: first, route, step: 0, wait: 0, done: false};
+  });
+}
 
 function startGame() {
   const humans = room ? Object.entries(members).map(([id, m]) => ({uid: id, name: m.name})) : [{uid, name: 'Bạn'}];
@@ -290,7 +315,7 @@ function startGame() {
     return {
       id, role, uid: h ? h.uid : '', name: h ? h.name : COLORS[id][0], color: COLORS[id][1],
       alive: true, ...spawn(id, n), face: 1, walk: 0, cd: 15, calls: 1,
-      tasks: shuffle([...STATIONS.keys()]).slice(0, h ? 4 : 3).map(i => ({i, done: false}))
+      tasks: makeTasks(!!h)
     };
   });
   brains = players.map(() => ({path: [], wait: 1 + Math.random()*4, goal: null, see: 0, knows: null}));
@@ -309,7 +334,7 @@ function doKill(killer, victim) {
 function targets() {
   const me = S.me();
   return {
-    task: STATIONS.findIndex((s, i) => dist(me, s) < 60 && me.tasks.some(t => t.i === i && !t.done) && (me.alive || me.role === 'goose')),
+    task: STATIONS.findIndex((s, i) => dist(me, s) < 60 && me.tasks.some(t => t.i === i && canDo(t)) && (me.alive || me.role === 'goose') && !(S.dark && me.role === 'goose')),
     kill: me.alive && me.role === 'duck' ? S.alive('goose').find(g => dist(me, g) < 65) : null,
     body: me.alive ? S.bodies.find(b => dist(me, b) < 100) : null,
     vent: me.alive && me.role === 'duck' ? VENTS.findIndex(v => dist(me, v) < 55) : -1,
@@ -350,65 +375,80 @@ function openTask(i) {
   const s = STATIONS[i], area = $('ta');
   activeTask = i; held = 0; holding = false; keys = {};
   area.innerHTML = '';
-  $('tt').textContent = s.name;
+  const job = S.me().tasks.find(t => t.i === i && canDo(t));
+  $('tt').textContent = job && job.route.length > 1 ? `${s.name} (bước ${job.step + 1}/${job.route.length})` : s.name;
   show('task', true);
 
+  const fail = msg => { tone(120, .25, 'sawtooth'); $('th').textContent = msg; };
   if (s.type === 'wire') {
-    $('th').textContent = 'Bấm một đầu dây bên trên, rồi bấm màu giống nó bên dưới.';
-    const colors = ['#ef4444','#3b82f6','#eab308'];
-    let chosen = null, count = 0;
-    const top = el('div', area), bottom = el('div', area);
-    shuffle(colors).forEach(c => {
-      const b = el('button', top, '●', 'big');
+    $('th').textContent = 'Chọn dây ở hàng trên, rồi bấm cùng màu ở hàng dưới. Nối sai sẽ tuột một dây.';
+    const colors = ['#ef4444','#3b82f6','#eab308','#22c55e','#a855f7'], linked = [];
+    let chosen = null;
+    [el('div', area), el('div', area)].forEach((row, side) => shuffle(colors).forEach(c => {
+      const b = el('button', row, side ? '○' : '●', 'big wire');
       b.style.background = c;
       b.onclick = () => {
         if (chosen) chosen.b.style.outline = '';
-        chosen = {b, c}; b.style.outline = '4px solid #fff';
+        if (!side) { chosen = {b, c}; b.style.outline = '3px solid #fff'; return; }
+        if (!chosen) return;
+        if (chosen.c === c) {
+          b.disabled = chosen.b.disabled = true; b.textContent = '✔';
+          linked.push([chosen.b, b]);
+          if (linked.length === colors.length) finishTask();
+        } else {
+          const last = linked.pop();
+          if (last) { last[0].disabled = last[1].disabled = false; last[1].textContent = '○'; }
+          fail('Nối sai!');
+        }
+        chosen = null;
       };
-    });
-    shuffle(colors).forEach(c => {
-      const b = el('button', bottom, '○', 'big');
-      b.style.background = c;
-      b.onclick = () => {
-        if (!chosen || chosen.c !== c) return;
-        b.disabled = chosen.b.disabled = true;
-        b.textContent = '✔'; chosen.b.style.outline = ''; chosen = null;
-        if (++count === 3) finishTask();
-      };
-    });
+    }));
   } else if (s.type === 'num') {
-    $('th').textContent = 'Bấm lần lượt từ 1 đến 4.';
-    let next = 1;
-    shuffle([1,2,3,4]).forEach(n => {
-      const b = el('button', area, String(n), 'big');
-      b.onclick = () => {
-        if (n !== next) return;
-        b.disabled = true; b.style.opacity = .3;
-        if (++next === 5) finishTask();
-      };
-    });
+    $('th').textContent = 'Bấm lần lượt từ 1 đến 8. Sai là làm lại.';
+    const deal = () => {
+      let next = 1;
+      area.innerHTML = '';
+      shuffle([1,2,3,4,5,6,7,8]).forEach(n => {
+        const b = el('button', area, String(n), 'big');
+        b.onclick = () => {
+          if (n !== next) { fail('Bấm sai! Làm lại từ số 1.'); return deal(); }
+          b.disabled = true;
+          if (++next === 9) finishTask();
+        };
+      });
+    };
+    deal();
   } else if (s.type === 'slide') {
     const goal = 15 + Math.random()*70 | 0;
-    $('th').textContent = `Kéo thanh đến mức ${goal} rồi thả tay.`;
+    $('th').textContent = `Chỉnh đến mức ${goal} (lệch tối đa 1) rồi bấm Xác nhận.`;
     const value = el('b', area, '0'), r = el('input', area);
     Object.assign(r, {type: 'range', min: 0, max: 100, value: 0});
     r.style.width = '100%';
-    r.oninput = () => value.textContent = r.value;
-    r.onchange = () => { if (Math.abs(r.value - goal) <= 3) finishTask(); };
+    const set = v => { r.value = v; value.textContent = r.value; };
+    r.oninput = () => set(r.value);
+    el('button', area, '−1', 'big').onclick = () => set(+r.value - 1);
+    el('button', area, '+1', 'big').onclick = () => set(+r.value + 1);
+    el('button', area, 'Xác nhận', 'big').onclick = () => {
+      const off = Math.abs(r.value - goal);
+      if (off <= 1) return finishTask();
+      if (off > 10) set(0);
+      fail(off > 10 ? `Lệch quá, chỉnh lại từ 0. Mức cần: ${goal}.` : `Gần đúng rồi. Mức cần: ${goal}.`);
+    };
   } else if (s.type === 'beat') {
-    $('th').textContent = 'Bấm khi vạch vàng nằm trong vùng xanh, 3 lần liền.';
+    $('th').textContent = 'Bấm khi vạch vàng nằm trong vùng xanh, 4 lần liền.';
     const bar = el('div', area, '', 'beat'), zone = el('i', bar), dot = el('u', bar);
     let hits = 0;
     el('button', area, 'Bấm!', 'big').onpointerdown = () => {
       const d = dot.getBoundingClientRect(), z = zone.getBoundingClientRect(), mid = d.left + d.width/2;
-      hits = mid >= z.left && mid <= z.right ? hits + 1 : 0;
-      $('th').textContent = `Đúng nhịp: ${hits}/3`;
-      if (hits === 3) finishTask();
+      if (mid < z.left || mid > z.right) { hits = 0; return fail('Trượt! Đếm lại từ đầu.'); }
+      $('th').textContent = `Đúng nhịp: ${++hits}/4`;
+      if (hits === 4) finishTask();
     };
   } else {
-    $('th').textContent = 'Giữ nút trong 2 giây.';
+    $('th').textContent = 'Giữ nút để nạp. Đến nửa thanh phải nhả ra một nhịp.';
     const bar = el('progress', area);
-    bar.id = 'charge'; bar.max = 2; bar.value = 0; bar.style.width = '100%';
+    bar.id = 'charge'; bar.max = 4; bar.value = 0; bar.style.width = '100%';
+    gate = 0;
     const b = el('button', area, 'Giữ để nạp', 'big');
     b.onpointerdown = () => holding = true;
     b.onpointerup = b.onpointerleave = b.onpointercancel = () => holding = false;
@@ -416,10 +456,13 @@ function openTask(i) {
 }
 function closeTask() { activeTask = null; holding = false; show('task', false); }
 function finishTask() {
-  const me = S.me();
-  if (me.role === 'goose') { Net.send({type: 'task', id: me.id, station: activeTask}); toast('Hoàn thành nhiệm vụ!'); }
-  else { me.tasks.find(t => t.i === activeTask).done = true; toast('Bạn đã giả vờ làm xong'); }
+  const me = S.me(), n = me.tasks.findIndex(t => t.i === activeTask && canDo(t));
   closeTask();
+  if (n < 0) return;
+  if (S.dark && me.role === 'goose') return toast('Mất điện, chưa hoàn tất được!');
+  Net.send({type: 'task', id: me.id, n, step: me.tasks[n].step});
+  const t = me.tasks[n];
+  toast(me.role !== 'goose' ? 'Bạn đã giả vờ làm xong' : t.done ? 'Hoàn thành nhiệm vụ!' : t.wait > 0 ? 'Chờ 10 giây rồi quay lại' : `Xong một bước, đến: ${STATIONS[t.i].name}`);
 }
 
 /* ========== CUỘC HỌP ========== */
@@ -661,21 +704,25 @@ function updateBot(p, dt) {
     const t = b.path[0], d = dist(p, t), step = Math.min(d, 120 * dt);
     if (d < 3) {
       b.path.shift();
-      if (!b.path.length) b.wait = b.goal !== null ? 4 : 5 + Math.random()*10;
+      if (!b.path.length) b.wait = b.goal !== null ? 5 + Math.random()*2 : 5 + Math.random()*10;
     } else {
       const nx = (t.x - p.x) / d * step, ny = (t.y - p.y) / d * step;
       if (!p.alive || !atDoor(p.x + nx, p.y + ny) || atDoor(p.x, p.y)) move(p, nx, ny);
     }
   } else if ((b.wait -= dt) <= 0) {
     if (b.goal !== null) {            // làm xong (hoặc giả vờ) rồi đi dạo
-      if (p.role === 'goose') Net.send(b.goal < 0 ? {type: 'fix', id: p.id} : {type: 'task', id: p.id, station: b.goal});
+      if (p.role === 'goose' && b.goal >= 0) {
+        if (S.dark) { b.wait = 1; return; }                // mất điện thì đứng chờ
+        const n = p.tasks.findIndex(t => t.i === b.goal && canDo(t));
+        if (n >= 0) Net.send({type: 'task', id: p.id, n, step: p.tasks[n].step});
+      } else if (p.role === 'goose') Net.send({type: 'fix', id: p.id});
       b.goal = null;
       b.path = findPath(p, rnd([...STATIONS, ...VENTS, {x:800,y:520}]));
     } else if (p.role === 'duck' && p.cd <= 0 && S.alive('goose').length) {
       b.path = findPath(p, rnd(S.alive('goose')));   // Vịt đi săn
       b.wait = 1;
     } else {
-      const left = p.tasks.filter(t => !t.done);
+      const left = p.tasks.filter(canDo);
       b.goal = left.length ? rnd(left).i : rnd([...STATIONS.keys()]);
       b.path = findPath(p, STATIONS[b.goal]);
     }
@@ -690,6 +737,7 @@ function update(dt) {
   S.emergencyCd -= dt; S.saboCd -= dt;
   if (isHost && !S.dark && S.saboCd <= 0 && S.alive('duck').some(p => !p.uid) && Math.random() < dt*.05) Net.send({type: 'sabo', id: S.alive('duck')[0].id});
   S.players.forEach(p => ['cd','ventCd','trail'].forEach(k => p[k] = Math.max(0, (p[k] || 0) - dt)));
+  S.players.forEach(p => p.tasks.forEach(t => { if (t.wait > 0) t.wait -= dt; }));
   S.doorCd -= dt;
   if (S.doorT > 0 && (S.doorT -= dt) <= 0) shut = [];
   if (isHost && S.doorCd <= 0 && S.alive('duck').some(p => !p.uid) && Math.random() < dt*.04)
@@ -709,9 +757,12 @@ function update(dt) {
       if (dy && canStand(me.x, me.y + dy, doors)) move(me, 0, dy);
     }
   } else if ($('charge')) {
-    held = holding ? held + dt : 0;
+    if (gate === 1 && !holding) { gate = 2; $('th').textContent = 'Giữ tiếp cho đầy!'; }
+    if (!holding) held = Math.max(0, held - dt*.7);       // nhả tay thì tụt dần
+    else if (gate !== 1) held += dt;
+    if (!gate && held >= 2) { gate = 1; $('th').textContent = 'Nhả tay ra, rồi giữ lại!'; }
     $('charge').value = held;
-    if (held >= 2) finishTask();
+    if (held >= 4) finishTask();
   }
   for (const p of S.players) {
     if (isHost && !p.uid) updateBot(p, dt);
@@ -909,6 +960,7 @@ function banner(title, sub, color) {
   b.className = ''; void b.offsetWidth; b.className = 'go';
 }
 function fx(a) {
+  if (a.type === 'sabo' && activeTask !== null && S.me().role === 'goose') closeTask();
   if (a.type === 'vent') [a.from, a.to].forEach(i => VENTS[i] && burst(VENTS[i].x, VENTS[i].y, ['#cfd6ee','#8d97bd','#5b6490'], 34, 110));
   if (a.type === 'door') toast('Cửa bị khóa!');
   if (a.type === 'start') { prints = []; rings = []; confetti = []; }
@@ -1003,11 +1055,11 @@ function drawWorld(time) {
   blob(g, 800, 210, 23, 17, '#a31d2b', 3); blob(g, 800, 202, 19, 14, '#ff5252', 2.5); blob(g, 793, 197, 6, 3, '#fff9');
 
   STATIONS.forEach((st, i) => {
-    const todo = me && me.tasks.some(t => t.i === i && !t.done);
+    const todo = me && me.tasks.some(t => t.i === i && canDo(t));
     if (todo) glow(st.x, st.y, 58 + Math.sin(time/200)*8, '#ffdc50aa');
     box(g, st.x-19, st.y-17, 38, 34, '#4b537d', 8, 3);
     box(g, st.x-13, st.y-11, 26, 19, todo ? '#ffe066' : '#5eead4', 4);
-    g.font = '15px serif'; g.textAlign = 'center'; g.fillStyle = '#000'; g.fillText(['⚡','📦','🩺','🍳','📻','⚙️'][i], st.x, st.y+4);
+    g.font = '15px serif'; g.textAlign = 'center'; g.fillStyle = '#000'; g.fillText(['⚡','📦','🩺','🍳','📻','⚙️','🔧','🧪'][i], st.x, st.y+4);
     text(st.name, st.x, st.y+33, 12);
     if (todo) text('!', st.x, st.y - 27 + Math.sin(time/180)*5, 28, '#ffd449');
   });
@@ -1326,7 +1378,7 @@ function drawDoors() {
   });
 }
 function arrows(me) {
-  const goals = S.dark ? [FUSE] : me.tasks.filter(t => !t.done).map(t => STATIONS[t.i]);
+  const goals = S.dark ? [FUSE] : me.tasks.filter(canDo).map(t => STATIONS[t.i]);
   goals.forEach(t => {
     if (dist(me, t) < 90) return;
     g.save(); g.translate(me.x, me.y - 6); g.rotate(Math.atan2(t.y - me.y, t.x - me.x));
@@ -1403,8 +1455,8 @@ function updateHud() {
   const me = S.me(), duck = me.role === 'duck', t = targets();
   $('role').textContent = `${duck ? '🦆 Bạn là Vịt' : '🪿 Bạn là Ngỗng'}${me.alive ? '' : ' (hồn ma)'}`;
   $('fill').style.width = S.progress()*100 + '%';
-  const html = (S.doorT > 0 ? '🚪 Cửa đang bị khóa!<br>' : '') + (S.dark ? '<b style="color:#ff7b7b">⚠️ Mất điện! Bật cầu dao ở Phòng Điện</b><br>' : '') + `Nhiệm vụ chung: ${Math.round(S.progress()*100)}%<br>Vị trí: ${roomName(me)}<br>${duck ? 'Nhiệm vụ giả:<br>' : ''}` +
-    me.tasks.map(k => `${k.done ? '✅' : '⬜'} ${STATIONS[k.i].name}`).join('<br>');
+  const html = (S.doorT > 0 ? '🚪 Cửa đang bị khóa!<br>' : '') + (S.dark ? '<b style="color:#ff7b7b">⚠️ Mất điện, khóa nhiệm vụ! Bật cầu dao ở Phòng Điện</b><br>' : '') + `Nhiệm vụ chung: ${Math.round(S.progress()*100)}%<br>Vị trí: ${roomName(me)}<br>${duck ? 'Nhiệm vụ giả:<br>' : ''}` +
+    me.tasks.map(k => `${k.done ? '✅' : k.wait > 0 ? '⏳' : '⬜'} ${STATIONS[k.i].name}${k.route.length > 1 && !k.done ? ` (${k.step + 1}/${k.route.length})` : ''}${k.wait > 0 ? ` ${Math.ceil(k.wait)}s` : ''}`).join('<br>');
   if (html !== hudCache) $('list').innerHTML = hudCache = html;
 
   const ready = {
