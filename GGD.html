@@ -96,10 +96,15 @@ canvas,#joy,#acts button,#emotes button{touch-action:none}
 }
 #ta .wire{min-width:46px;margin:3px;padding:0}
 #ta button:disabled{opacity:.35}
+#rotate{display:none;position:fixed;inset:0;z-index:20;background:#0c0e28;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;touch-action:none}
+#rotate span{font-size:72px;animation:turn 1.6s ease-in-out infinite}
+@keyframes turn{0%,20%{transform:rotate(0)}65%,100%{transform:rotate(-90deg)}}
+@media (orientation:portrait) and (pointer:coarse){#rotate{display:flex}}
 </style>
 </head>
 <body>
 <canvas id="cv"></canvas>
+<div id="rotate"><span>📱</span><h2>Hãy xoay ngang điện thoại để chơi</h2><p>Nếu màn hình không xoay, hãy tắt khóa xoay trong cài đặt nhanh.</p><button id="rotbtn">Xoay ngang toàn màn hình</button></div>
 <div id="hud"><b id="role"></b><div id="bar"><div id="fill"></div></div><div id="list"></div></div>
 <div id="acts"></div><div id="joy"><i></i></div>
 <div id="toast"></div><div id="emotes"></div><button id="mapbtn" title="Bản đồ nhỏ">🗺️</button><div id="banner"><h1></h1><p></p></div>
@@ -1448,6 +1453,18 @@ document.addEventListener('click', e => {               // tránh bấm trùng
 addEventListener('pointerup', unlock);                  // iOS chỉ mở âm thanh khi nhấc tay
 document.addEventListener('contextmenu', e => { if (e.target.tagName !== 'INPUT') e.preventDefault(); });
 document.addEventListener('gesturestart', e => e.preventDefault());
+
+/* ========== BẮT BUỘC MÀN HÌNH NGANG ========== */
+async function goLandscape() {
+  if (!matchMedia('(pointer: coarse)').matches) return;
+  try {                                  // Android: toàn màn hình rồi khóa ngang
+    await document.documentElement.requestFullscreen();
+    await screen.orientation.lock('landscape');
+  } catch (err) {}                       // iPhone không hỗ trợ: đã có màn che #rotate
+}
+['start', 'join', 'again', 'rotbtn'].forEach(id => $(id).addEventListener('click', goLandscape));
+if (!document.documentElement.requestFullscreen || !screen.orientation?.lock) $('rotbtn').hidden = true;
+matchMedia('(orientation: portrait)').addEventListener('change', joyReset);
 
 let hudCache = '';
 function updateHud() {
