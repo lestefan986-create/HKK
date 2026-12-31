@@ -142,7 +142,16 @@ canvas,#joy,#acts button,#emotes button{touch-action:none}
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script>
 "use strict";
-const FIREBASE_CONFIG = null; // THAY null bằng cấu hình Firebase của bạn
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyAVIWv_ic0DSKlUR2c7VPxa9Tg_xFn6csc",
+  authDomain: "coup-2b355.firebaseapp.com",
+  databaseURL: "https://coup-2b355-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "coup-2b355",
+  storageBucket: "coup-2b355.firebasestorage.app",
+  messagingSenderId: "458252447895",
+  appId: "1:458252447895:web:9d45c723cb7e1f2c28b9d2",
+  measurementId: "G-NKH6JS5Z92"
+}; // THAY null bằng cấu hình Firebase của bạn
 /* ========== TIỆN ÍCH ========== */
 const $ = id => document.getElementById(id);
 const rnd = a => a[Math.random() * a.length | 0];
